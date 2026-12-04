@@ -7,4 +7,6 @@
 | 2026-12-04 | The `uv`-created virtual environment did not include `pip`, so the initial `python -m pip check` command could not run. | Installed `pip` into `.venv`; `pip check` now reports no broken requirements. |
 | 2026-12-04 | Alembic's SQLite autogeneration rendered the PostgreSQL JSONB variant with an undefined `Text()` reference in the initial revision. | Replaced it with the dialect's default `postgresql.JSONB()` constructor, then verified PostgreSQL offline DDL and SQLite upgrade/downgrade. |
 | 2026-12-04 | The initial unexpected-error log included exception tracebacks, which could carry connection context. | Changed the log record to include only the request method/path and exception class; added a test that error details stay out of logs. |
+| 2026-12-04 | Two orchestrator test transcripts used “guarantee profit” while their synthetic policy matched “guaranteed profit.” | Updated the transcript fixtures to match the intended policy term; the engine’s no-match behavior was correct. |
+| 2026-12-04 | Initial risk result schemas retained exact `Decimal` arithmetic but would serialize decimal fields as JSON strings. | Added Pydantic field serializers so externally returned score and contribution values are JSON numbers while calculations remain decimal-based. |
 

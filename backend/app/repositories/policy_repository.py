@@ -21,3 +21,12 @@ def get_policy_version(session: Session, policy_code: str, version: str) -> Poli
             Policy.policy_version == version,
         )
     )
+
+
+def list_policies(session: Session, *, active_only: bool = False) -> list[Policy]:
+    """Return policies in stable order, optionally limited to active versions."""
+    statement = select(Policy)
+    if active_only:
+        statement = statement.where(Policy.is_active.is_(True))
+    statement = statement.order_by(Policy.policy_code, Policy.policy_version, Policy.id)
+    return list(session.scalars(statement))

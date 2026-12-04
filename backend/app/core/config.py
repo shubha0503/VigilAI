@@ -3,8 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
-from pydantic import SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -17,6 +16,7 @@ class Settings(BaseSettings):
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = Field(
         default=None, validation_alias="DATABASE_URL", repr=False
     )
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    llm_api_key: SecretStr | None = Field(default=None, repr=False)
+    llm_api_base_url: AnyHttpUrl | None = None
+    llm_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
 
 @lru_cache(maxsize=1)

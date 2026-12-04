@@ -2,7 +2,7 @@
 
 VigilAI is a planned safety and invariant verification platform for autonomous voice-agent conversations. It will combine deterministic policy checks and contextual AI evaluation, produce traceable risk decisions, and support compliance analytics.
 
-The current milestones provide a FastAPI backend foundation and a PostgreSQL-oriented persistence layer with versioned safety policies, traceable evaluations, migrations, and isolated database tests. Transcript processing, AI evaluation, workers, and frontend code remain out of scope.
+The current milestones provide a FastAPI backend foundation, a PostgreSQL-oriented persistence layer, and an AI safety evaluation engine. API ingestion, background workers, and frontend code remain out of scope.
 
 ## Project structure
 
@@ -85,19 +85,44 @@ psql -U postgres -h localhost -d vigilai_db -c "SELECT table_name FROM informati
 
 Alembic downgrades intentionally remove schema objects. Only use a downgrade against a disposable local test database, never a shared, production, or personal database.
 
-## Database tests
+## AI and safety engine
 
-The automated tests use a fresh temporary SQLite file for each database test and never read `DATABASE_URL`, so they cannot connect to a personal or production PostgreSQL database. PostgreSQL-specific URL handling, UUIDs, and JSONB are retained in the model/migration dialect. To run the full suite from the repository root:
+The evaluation flow loads policy rows and filters to active versions, runs deterministic rules, optionally requests structured LLM findings, validates every quote against the original transcript, checks invariants, calculates a score, then persists an evaluation and pending-review violations inside a savepoint. The caller owns the outer transaction. LLM failures are visible in `llm_evaluation_status` and do not discard deterministic findings. Unsupported LLM evidence rejects that LLM batch; it never becomes a violation. LLM findings cannot replace a deterministic finding with the same policy and evidence span.
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-Set-Location backend
-python -m pytest tests -q
+### Policy definition format
+
+`policies.policy_definition` uses the versioned `vigilai.rule-set/v1` format. Each policy row provides its own category and severity; each rule definition provides matching behavior. The Pydantic rule model validates built-in keyword and regular-expression types. Additional matcher types can be registered without changing the engine loop.
+
+```json
+{
+  "format": "vigilai.rule-set/v1",
+  "rules": [
+    {
+      "id": "financial-guarantee-phrases",
+      "type": "keyword",
+      "terms": ["guaranteed profit", "risk-free return"],
+      "case_sensitive": false,
+      "whole_word": false,
+      "confidence": 0.98,
+      "explanation": "The agent promised a financial outcome."
+    }
+  ]
+}
 ```
 
-## Run backend tests
+Keyword rules use escaped literal matches. Regex rules use `type: "regex"`, a `pattern`, and optional `IGNORECASE`, `MULTILINE`, or `DOTALL` flags. Evidence offsets are zero-based, end-exclusive Python character positions into the saved transcript.
 
-In a second PowerShell window, from the repository root:
+### Risk score
+
+For each finding, points are `severity_weight × confidence`. Weights are info=5, low=15, medium=30, high=60, critical=85. The aggregate is `min(100, sum(points))`, rounded to two decimal places. No findings (or a zero score) produces `none`; scores above zero and below 25 are `low`; 25–49.99 are `medium`; 50–74.99 are `high`; 75–100 are `critical`. The scorer does not accept an LLM-provided aggregate score.
+
+### Optional LLM configuration
+
+Leave `LLM_PROVIDER` and `LLM_API_KEY` empty for deterministic-only operation. The current adapter supports `LLM_PROVIDER=openai_compatible`; set `LLM_MODEL` and `LLM_API_KEY`, and optionally `LLM_API_BASE_URL` and `LLM_TIMEOUT_SECONDS`. The adapter requests a Pydantic-derived JSON schema and treats timeouts, provider errors, and malformed output as failed LLM component status. Unit tests use HTTPX mock transports and never call an external provider. When configured, the transcript and active policy context are sent to that provider.
+
+## Run the full backend test suite
+
+Tests use synthetic transcripts and a fresh temporary SQLite database per database test; they never read `DATABASE_URL`. No existing or production database is touched. LLM transport tests use local HTTPX mocks. From the repository root:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
