@@ -37,3 +37,18 @@ def get_audit_logs(
     return list(
         session.scalars(statement.order_by(AuditLog.created_at.desc(), AuditLog.id).limit(limit))
     )
+
+
+def get_evaluation_task_result(
+    session: Session, *, call_id: UUID, task_id: str
+) -> AuditLog | None:
+    """Find the atomically committed completion marker for a redelivered task."""
+    return session.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.call_id == call_id,
+            AuditLog.event_type == "evaluation_task_finished",
+            AuditLog.event_metadata["task_id"].as_string() == task_id,
+        )
+        .limit(1)
+    )

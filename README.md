@@ -2,7 +2,7 @@
 
 VigilAI is a planned safety and invariant verification platform for autonomous voice-agent conversations. It will combine deterministic policy checks and contextual AI evaluation, produce traceable risk decisions, and support compliance analytics.
 
-The current milestones provide a FastAPI backend foundation, a PostgreSQL-oriented persistence layer, and an AI safety evaluation engine. API ingestion, background workers, and frontend code remain out of scope.
+The current milestones provide a FastAPI backend foundation, PostgreSQL persistence, an AI safety evaluation engine, and asynchronous evaluation processing. Frontend functionality remains out of scope.
 
 ## Project structure
 
@@ -15,6 +15,7 @@ The current milestones provide a FastAPI backend foundation, a PostgreSQL-orient
 - `backend/app/repositories/` — transactional create/read operations grouped by entity.
 - `backend/app/ai_engine/` — contextual LLM evaluation and deterministic policy checks.
 - `backend/app/workers/` — asynchronous background task definitions.
+- `backend/app/services/` — API-facing orchestration for background task submission and status lookup.
 - `backend/tests/` — backend unit and integration tests.
 - `database/migrations/` — schema migration files.
 - `database/seed_data/` — safe local development seed data.
@@ -46,6 +47,52 @@ Available endpoints:
 - `GET /health` — service health and version.
 - `GET /api/v1/health` — versioned service health.
 - `GET /api/v1/system/info` — public application name, version, and environment.
+- `POST /api/v1/evaluations` — enqueue an evaluation for a stored `call_id` (requires Redis configuration).
+- `GET /api/v1/evaluations/tasks/{task_id}` — inspect sanitized Celery task status.
+
+## Background evaluation processing
+
+The API sends only a call UUID to Celery. The worker loads the transcript and active policy versions from PostgreSQL, invokes the existing evaluation orchestrator, and writes the evaluation, violations, and task completion audit marker within one database transaction. Redis is used as the Celery broker, result backend, and a short-lived duplicate submission lock. JSON is the only accepted task/result serializer. When Redis is not configured, the API starts normally and returns `503` for evaluation submissions.
+
+### Start Redis and the worker (Windows development)
+
+Start the repository's local Redis service, then copy `.env.example` to `.env` if needed. Configure `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` there; the example uses `redis://localhost:6379/0` and database 1. Keep credentials in `.env`, which Git ignores. From the repository root:
+
+```powershell
+docker compose up -d redis
+```
+
+```powershell
+Set-Location backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Start a worker in a second window. On Windows, Celery's default prefork pool is not supported reliably; use its single-process `solo` pool for local development:
+
+```powershell
+Set-Location backend
+..\.venv\Scripts\python.exe -m celery -A app.workers.celery_app:celery_app worker --loglevel=INFO --pool=solo --concurrency=1
+```
+
+`solo` is intended for local development and serially processes work. For concurrent deployments, run Celery in a supported Linux container/host with a process pool and scale worker instances based on measured throughput.
+
+### Submit and inspect an evaluation
+
+The call must already exist in the database. From PowerShell, submit its UUID:
+
+```powershell
+$body = @{ call_id = "00000000-0000-0000-0000-000000000000" } | ConvertTo-Json
+$submission = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/evaluations -ContentType "application/json" -Body $body
+$submission
+```
+
+The response is `202 Accepted` and includes the `task_id`. Repeated submissions while the first is queued or running return that same task ID. Check its state with:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/evaluations/tasks/$($submission.task_id)"
+```
+
+The status endpoint returns state, progress when available, and a safe evaluation reference. Error responses never include Celery tracebacks or transcript text.
 
 ## Database design
 

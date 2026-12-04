@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = Field(default=None, repr=False)
     llm_api_base_url: AnyHttpUrl | None = None
     llm_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    celery_broker_url: SecretStr | None = Field(default=None, repr=False)
+    celery_result_backend: SecretStr | None = Field(default=None, repr=False)
+
+    @property
+    def background_processing_configured(self) -> bool:
+        """Background submission is enabled only when both endpoints exist."""
+        return self.celery_broker_url is not None and self.celery_result_backend is not None
 
 
 @lru_cache(maxsize=1)

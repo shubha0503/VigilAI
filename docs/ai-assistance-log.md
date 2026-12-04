@@ -9,4 +9,6 @@
 | 2026-12-04 | The initial unexpected-error log included exception tracebacks, which could carry connection context. | Changed the log record to include only the request method/path and exception class; added a test that error details stay out of logs. |
 | 2026-12-04 | Two orchestrator test transcripts used “guarantee profit” while their synthetic policy matched “guaranteed profit.” | Updated the transcript fixtures to match the intended policy term; the engine’s no-match behavior was correct. |
 | 2026-12-04 | Initial risk result schemas retained exact `Decimal` arithmetic but would serialize decimal fields as JSON strings. | Added Pydantic field serializers so externally returned score and contribution values are JSON numbers while calculations remain decimal-based. |
+| 2026-12-04 | The existing `.env.example` database URL contained a credential-like password value. | Replaced it with the non-secret `YOUR_PASSWORD` placeholder while adding Redis broker and result backend defaults. |
+| 2026-12-04 | The first Celery registration assertion compared the task proxy directly to the registry object, and a directly invoked Celery task re-raised the original error instead of scheduling a retry. | Resolve the task proxy for the registration assertion and mock `Task.retry` when testing retry scheduling outside a worker. |
 
