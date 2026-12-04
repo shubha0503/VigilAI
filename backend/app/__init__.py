@@ -1,0 +1,2 @@
+"""VigilAI backend application package."""
+

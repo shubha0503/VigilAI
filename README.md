@@ -2,13 +2,13 @@
 
 VigilAI is a planned safety and invariant verification platform for autonomous voice-agent conversations. It will combine deterministic policy checks and contextual AI evaluation, produce traceable risk decisions, and support compliance analytics.
 
-This repository currently contains the project foundation only. Application behavior, dependencies, database migrations, frontend code, and worker services have not been implemented.
+The current milestone provides a FastAPI backend foundation with public metadata and health endpoints, environment-based configuration, consistent errors, and API tests. Database integration, transcript processing, AI evaluation, workers, and frontend code are still out of scope.
 
 ## Project structure
 
 - `frontend/` — future React and Vite compliance dashboard.
-- `backend/app/api/` — future FastAPI route definitions.
-- `backend/app/core/` — shared settings, logging, and infrastructure configuration.
+- `backend/app/api/` — root, health, and versioned FastAPI routes.
+- `backend/app/core/` — environment-backed settings and centralized exception handling.
 - `backend/app/models/` — database persistence models.
 - `backend/app/schemas/` — Pydantic request and response models.
 - `backend/app/services/` — application workflows and orchestration.
@@ -22,20 +22,42 @@ This repository currently contains the project foundation only. Application beha
 - `benchmarks/` — Locust scenarios and measured performance results.
 - `docs/` — architecture, decisions, and development notes.
 
-## Configuration and secrets
+## Run the backend locally (Windows PowerShell)
 
-`.env.example` contains names and non-secret placeholders only. Copy it to `.env` for local configuration and replace values on your machine. `.env` is ignored by Git and must not be committed. No credentials are included in this repository.
-
-## Current verification
-
-This scaffold does not start application services yet. From PowerShell, inspect the tree and repository state with:
+Install Python 3.11 or newer, then run these commands from the repository root:
 
 ```powershell
-Get-ChildItem -Force
-Get-ChildItem -Directory -Recurse | Select-Object -ExpandProperty FullName
-git status --short --branch
-git check-ignore .env
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r backend\requirements.txt
+Copy-Item .env.example .env
+Set-Location backend
+python -m uvicorn app.main:app --reload
 ```
 
-The last command should identify `.env` as ignored. Backend and frontend run instructions will be added when those components are implemented.
+The API runs at `http://127.0.0.1:8000`. Swagger UI is at `/docs`; ReDoc is at `/redoc`.
+
+`DEBUG=true` enables debug-level application logging. Unexpected error responses remain sanitized and do not include tracebacks.
+
+Available endpoints:
+
+- `GET /` — welcome message.
+- `GET /health` — service health and version.
+- `GET /api/v1/health` — versioned service health.
+- `GET /api/v1/system/info` — public application name, version, and environment.
+
+## Run backend tests
+
+In a second PowerShell window, from the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+Set-Location backend
+python -m pytest tests -q
+```
+
+## Configuration and secrets
+
+`.env.example` contains configuration names and non-secret placeholders. Copy it to `.env` and adjust local values as needed. `.env` is ignored by Git and must not be committed. The system information endpoint exposes only the application name, version, and environment.
 
