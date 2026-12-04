@@ -1,5 +1,6 @@
 """API contract tests for the backend foundation."""
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -91,7 +92,9 @@ def test_cors_uses_configured_allowed_origins() -> None:
     assert response.headers["access-control-allow-origin"] == "https://dashboard.example"
 
 
-def test_unexpected_error_is_sanitized_even_with_debug_enabled() -> None:
+def test_unexpected_error_is_sanitized_even_with_debug_enabled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     configured_app = create_app(Settings(debug=True))
 
     @configured_app.get("/test-failure")
@@ -109,6 +112,8 @@ def test_unexpected_error_is_sanitized_even_with_debug_enabled() -> None:
         "details": None,
     }
     assert "private internal detail" not in response.text
+    assert "RuntimeError" in caplog.text
+    assert "private internal detail" not in caplog.text
 
 
 def test_http_exception_detail_is_not_returned_to_clients() -> None:

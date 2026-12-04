@@ -8,6 +8,9 @@ __pycache__/
 .ruff_cache/
 coverage.xml
 htmlcov/
+*.db
+*.sqlite
+*.sqlite3
 
 # Local configuration and secrets; keep the safe example tracked
 .env

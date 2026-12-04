@@ -60,10 +60,12 @@ def register_exception_handlers(application: FastAPI) -> None:
     async def unexpected_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        logger.exception(
-            "Unhandled API exception for %s %s", request.method, request.url.path
+        logger.error(
+            "Unhandled API exception for %s %s (%s)",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
         )
-        del exc
         payload = ErrorResponse(
             code="internal_server_error",
             message="An unexpected error occurred.",

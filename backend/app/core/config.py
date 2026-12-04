@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -25,6 +26,9 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     cors_allowed_origins: list[str] = ["http://localhost:5173"]
     debug: bool = False
+    database_url: SecretStr | None = Field(
+        default=None, validation_alias="DATABASE_URL", repr=False
+    )
 
 
 @lru_cache(maxsize=1)
