@@ -12,9 +12,9 @@ From the repository root, run this one command in PowerShell:
 powershell -ExecutionPolicy Bypass -File .\run-demo.ps1
 ```
 
-The launcher checks for Python 3.12, creates `.venv` if needed, installs the exact pinned dependency set from `backend/requirements-lock.txt` only when it is missing or inconsistent, and runs the deterministic safety-engine demonstration. A successful run prints the detected finding and its transcript evidence, a risk score and level, and `Result: PASS`.
+The launcher checks for Python 3.12, creates `.venv` if needed, installs the exact pinned dependency set from `backend/requirements-lock.txt` only when it is missing or inconsistent, and runs the deterministic safety-engine demonstration. It evaluates a violating and a benign transcript, then changes a policy definition and shows how that changes matching. For each case it validates evidence and policy references, calculates risk, and prints all eight invariant checks. A successful run ends with `Overall result: PASS`; any failed invariant or expected behavior returns a non-zero exit code.
 
-This standalone demonstration runs `RuleEngine` and the risk scorer against an in-memory sample policy and transcript. It does not start the full application and does not require PostgreSQL, Redis, Celery, Docker, `.env` configuration, or an LLM API. The full FastAPI/PostgreSQL/Redis-backed setup is documented separately below.
+This standalone demonstration runs the existing `RuleEngine`, evidence traceability check, `score_findings`, and `check_evaluation_invariants` against in-memory sample policies and transcripts. It does not start the full application or dashboard and does not require PostgreSQL, Redis, Celery, Docker, `.env` configuration, or an LLM API. The full FastAPI/PostgreSQL/Redis-backed setup is documented separately below.
 
 ## Project structure
 

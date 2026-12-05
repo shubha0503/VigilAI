@@ -1,6 +1,10 @@
 # AI Assistance Audit Log
 
-| Date | AI-generated issue | Correction |
+VigilAI is authored and owned by Shubha Singh. The candidate is responsible for the project concept, engineering decisions, architecture, implementation direction, testing, validation, and final submission. OpenAI Codex (GPT-6) was used as a supporting utility for brainstorming, explanations, code suggestions, debugging assistance, and documentation refinement. Generated suggestions were reviewed and verified by the candidate. AI tools are not project authors, co-developers, or owners.
+
+The entries below record selected issues encountered during assisted development and their verified corrections; they are not a claim that AI generated or owns the project.
+
+| Date | Issue encountered during assisted development | Correction |
 | --- | --- | --- |
 | 2026-12-05 | The first submission draft used trailing-space Markdown hard breaks that `git diff --check` reported as whitespace errors. | Replaced those hard breaks with blank lines and reran the whitespace check. |
 | 2026-12-05 | The first violation-list integration test found that the repository query referenced `Call.external_call_id` without importing the `Call` model. | Added the missing import and reran the read API tests; all eight passed. |
