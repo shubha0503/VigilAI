@@ -1,21 +1,32 @@
 # VigilAI
 
-VigilAI is a planned safety and invariant verification platform for autonomous voice-agent conversations. It will combine deterministic policy checks and contextual AI evaluation, produce traceable risk decisions, and support compliance analytics.
+VigilAI is a safety and invariant verification platform for autonomous voice-agent conversations. It combines deterministic policy checks and contextual AI evaluation, produces traceable risk decisions, and provides compliance monitoring.
 
-The current milestones provide a FastAPI backend foundation, PostgreSQL persistence, an AI safety evaluation engine, and asynchronous evaluation processing. Frontend functionality remains out of scope.
+The current implementation includes a FastAPI backend, PostgreSQL persistence, an AI safety evaluation engine, asynchronous Celery processing, and a React/Vite compliance dashboard integrated through versioned APIs.
+
+## Run the standalone safety demo
+
+From the repository root, run this one command in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run-demo.ps1
+```
+
+The launcher checks for Python 3.12, creates `.venv` if needed, installs the exact pinned dependency set from `backend/requirements-lock.txt` only when it is missing or inconsistent, and runs the deterministic safety-engine demonstration. A successful run prints the detected finding and its transcript evidence, a risk score and level, and `Result: PASS`.
+
+This standalone demonstration runs `RuleEngine` and the risk scorer against an in-memory sample policy and transcript. It does not start the full application and does not require PostgreSQL, Redis, Celery, Docker, `.env` configuration, or an LLM API. The full FastAPI/PostgreSQL/Redis-backed setup is documented separately below.
 
 ## Project structure
 
-- `frontend/` — future React and Vite compliance dashboard.
+- `frontend/` — React and Vite compliance dashboard, API client, task polling, and styles.
 - `backend/app/api/` — root, health, and versioned FastAPI routes.
 - `backend/app/core/` — environment-backed settings, exception handling, and SQLAlchemy engine/session setup.
 - `backend/app/models/` — SQLAlchemy 2.x models and shared Alembic metadata.
 - `backend/app/schemas/` — Pydantic request and response models.
-- `backend/app/services/` — application workflows and orchestration.
+- `backend/app/services/` — application workflows, analytics aggregation, and task orchestration.
 - `backend/app/repositories/` — transactional create/read operations grouped by entity.
 - `backend/app/ai_engine/` — contextual LLM evaluation and deterministic policy checks.
 - `backend/app/workers/` — asynchronous background task definitions.
-- `backend/app/services/` — API-facing orchestration for background task submission and status lookup.
 - `backend/tests/` — backend unit and integration tests.
 - `database/migrations/` — schema migration files.
 - `database/seed_data/` — safe local development seed data.
@@ -25,13 +36,12 @@ The current milestones provide a FastAPI backend foundation, PostgreSQL persiste
 
 ## Run the backend locally (Windows PowerShell)
 
-Install Python 3.11 or newer, then run these commands from the repository root:
+Use Python 3.12, then run these commands from the repository root:
 
 ```powershell
-py -3 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r backend\requirements.txt
+python -m pip install -r backend\requirements-lock.txt
 Copy-Item .env.example .env
 Set-Location backend
 python -m uvicorn app.main:app --reload
@@ -47,8 +57,16 @@ Available endpoints:
 - `GET /health` — service health and version.
 - `GET /api/v1/health` — versioned service health.
 - `GET /api/v1/system/info` — public application name, version, and environment.
+- `GET /api/v1/calls` — paginated call list with search and filters.
+- `GET /api/v1/calls/{call_id}` and `GET /api/v1/calls/{call_id}/transcript` — call detail and explicit transcript retrieval.
+- `GET /api/v1/evaluations` and `GET /api/v1/evaluations/{evaluation_id}` — evaluation history and detail.
 - `POST /api/v1/evaluations` — enqueue an evaluation for a stored `call_id` (requires Redis configuration).
 - `GET /api/v1/evaluations/tasks/{task_id}` — inspect sanitized Celery task status.
+- `GET /api/v1/violations` and `GET /api/v1/violations/{violation_id}` — violation list and detail.
+- `GET /api/v1/policies`, `GET /api/v1/policies/{policy_id}`, and `GET /api/v1/policies/{policy_code}/versions` — policy versions and history.
+- `GET /api/v1/analytics/summary` — database-backed summary statistics.
+
+See [`docs/frontend-integration.md`](docs/frontend-integration.md) for query parameters and response schemas. The API currently has no authentication or authorization, so keep transcript and policy routes behind a trusted development boundary.
 
 ## Background evaluation processing
 
@@ -93,6 +111,18 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/evaluations/tasks/$($submis
 ```
 
 The status endpoint returns state, progress when available, and a safe evaluation reference. Error responses never include Celery tracebacks or transcript text.
+
+## Frontend dashboard (Windows PowerShell)
+
+The React/Vite dashboard integrates with calls, evaluations, violations, policies, analytics, health, system metadata, and task status endpoints. Copy `frontend/.env.example` to `frontend/.env` if you need to change the API URL. `VITE_API_BASE_URL` is the API origin (`http://127.0.0.1:8000`); the client appends the backend's `/api/v1` prefix.
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. For an optimized production bundle, run `npm run build`. Run FastAPI and Redis/Celery as described above for evaluation submission and monitoring. The calls, evaluation, violation, policy, and analytics pages use real database-backed APIs. See [`docs/frontend-integration.md`](docs/frontend-integration.md) for endpoint contracts. Transcript access is exposed only through call detail/transcript routes; add authentication and authorization before exposing the API beyond a trusted development environment.
 
 ## Database design
 
@@ -173,9 +203,18 @@ Tests use synthetic transcripts and a fresh temporary SQLite database per databa
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-Set-Location backend
-python -m pytest tests -q
+python -m pytest backend\tests -q
 ```
+
+## Deterministic engine benchmark
+
+Run the reproducible local rule-engine benchmark from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe benchmarks\benchmark_engine.py --calls 1000 5000 10000 --seed 1729
+```
+
+The script validates expected findings, evidence offsets, policy references, and risk-score bounds, then writes actual measurements to `benchmarks/results.json`. See [`benchmarks/README.md`](benchmarks/README.md) for the latest recorded results and their limits. These measurements cover in-process deterministic rules and scoring only; they do not establish end-to-end capacity for PostgreSQL, Redis, Celery, an LLM provider, or concurrent production workers.
 
 ## Configuration and secrets
 

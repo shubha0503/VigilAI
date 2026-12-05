@@ -1,9 +1,12 @@
 """Persistence functions for traceable policy violations."""
 
-from sqlalchemy import select
+from uuid import UUID
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.evaluation import Evaluation
+from app.models.call import Call
 from app.models.policy import Policy
 from app.models.violation import Violation
 
@@ -45,3 +48,66 @@ def create_violation(session: Session, violation: Violation) -> Violation:
     session.add(violation)
     session.flush()
     return violation
+
+
+def list_violations(
+    session: Session,
+    *,
+    page: int,
+    page_size: int,
+    severity: str | None = None,
+    category: str | None = None,
+    review_status: str | None = None,
+    search: str | None = None,
+    call_id: UUID | None = None,
+) -> tuple[list[Violation], int]:
+    """Fetch filtered violation rows with policy, call, and evaluation loaded."""
+    conditions = []
+    if severity:
+        conditions.append(Violation.severity == severity)
+    if category:
+        conditions.append(Violation.violation_category == category)
+    if review_status:
+        conditions.append(Violation.review_status == review_status)
+    if call_id:
+        conditions.append(Evaluation.call_id == call_id)
+    if search:
+        pattern = f"%{search.strip()}%"
+        conditions.append(
+            or_(
+                Policy.policy_name.ilike(pattern),
+                Policy.policy_code.ilike(pattern),
+                Violation.evidence_text.ilike(pattern),
+                Violation.explanation.ilike(pattern),
+                Call.external_call_id.ilike(pattern),
+            )
+        )
+
+    joins = select(Violation).join(Policy).join(Evaluation).join(Call)
+    count_statement = (
+        select(func.count(Violation.id)).join(Policy).join(Evaluation).join(Call)
+    )
+    statement = (
+        joins.options(
+            joinedload(Violation.policy),
+            joinedload(Violation.evaluation).joinedload(Evaluation.call),
+        )
+        .where(*conditions)
+        .order_by(Violation.created_at.desc(), Violation.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    total = session.scalar(count_statement.where(*conditions)) or 0
+    return list(session.scalars(statement)), total
+
+
+def get_violation_detail(session: Session, violation_id: UUID) -> Violation | None:
+    """Load violation context in one query graph."""
+    return session.scalar(
+        select(Violation)
+        .options(
+            joinedload(Violation.policy),
+            joinedload(Violation.evaluation).joinedload(Evaluation.call),
+        )
+        .where(Violation.id == violation_id)
+    )

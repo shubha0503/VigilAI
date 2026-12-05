@@ -3,7 +3,7 @@
 from decimal import Decimal
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 import httpx
@@ -23,7 +23,14 @@ from app.models import Agent, Call, Evaluation, Policy, Violation
 from app.repositories.agent_repository import create_agent
 from app.repositories.call_repository import create_call
 from app.repositories.policy_repository import create_policy_version
-from app.schemas.evaluation import LLMResult, LLMViolationOutput, SafetyFinding
+from app.schemas.evaluation import (
+    InvariantCheck,
+    InvariantReport,
+    LLMResult,
+    LLMViolationOutput,
+    PolicyVersionRef,
+    SafetyFinding,
+)
 from app.schemas.policy_rules import BaseRule
 
 
@@ -82,6 +89,71 @@ def make_finding(
         detection_source="rule_engine",
         rule_ids=["synthetic-rule"],
     )
+
+
+def _valid_invariant_inputs() -> dict[str, Any]:
+    """Build a fully consistent checker input around one transcript finding."""
+    policy = make_policy()
+    transcript = "The agent promised guaranteed profit."
+    evidence = "guaranteed profit"
+    start = transcript.index(evidence)
+    finding = SafetyFinding(
+        policy_id=policy.id,
+        policy_code=policy.policy_code,
+        policy_version=policy.policy_version,
+        violation_category=policy.category,
+        severity="high",
+        confidence_score=0.95,
+        evidence_text=evidence,
+        evidence_start_char=start,
+        evidence_end_char=start + len(evidence),
+        explanation="The agent guaranteed an investment outcome.",
+        detection_source="rule_engine",
+        rule_ids=["guaranteed-profit"],
+    )
+    policy_ref = PolicyVersionRef(
+        policy_id=policy.id,
+        policy_code=policy.policy_code,
+        policy_version=policy.policy_version,
+    )
+    return {
+        "transcript": transcript,
+        "all_policies": [policy],
+        "active_policies": [policy],
+        "rule_findings": [finding],
+        "llm_findings": [],
+        "findings": [finding],
+        "policy_versions": [policy_ref],
+        "risk_score": Decimal("57.00"),
+    }
+
+
+def _assert_named_invariant_failed(report: InvariantReport, name: str) -> None:
+    check = next(item for item in report.checks if item.name == name)
+    assert not check.passed, f"{name} unexpectedly passed: {check.explanation}"
+    expected_explanations = {
+        "policy_exists_and_version_matches": (
+            "A finding references a missing policy or mismatched policy version."
+        ),
+        "evidence_is_traceable": (
+            "At least one evidence span does not match the original transcript."
+        ),
+        "confidence_is_bounded": "At least one confidence score is outside [0, 1].",
+        "new_findings_are_pending_review": (
+            "A new finding was incorrectly marked as already reviewed."
+        ),
+        "risk_score_is_bounded": "Risk score is outside [0, 100].",
+        "inactive_policies_are_excluded": (
+            "A finding references a policy that was inactive for this run."
+        ),
+        "deterministic_findings_are_preserved": (
+            "A deterministic finding was lost, changed, or collided with an LLM finding."
+        ),
+        "policy_versions_are_snapshotted": (
+            "The evaluation snapshot does not match the active policy versions."
+        ),
+    }
+    assert check.explanation == expected_explanations[name]
 
 
 def llm_response(
@@ -271,45 +343,217 @@ def test_each_severity_has_a_deterministic_weight(severity: str, expected_weight
     assert result.score == Decimal(expected_weight)
 
 
-def test_invariant_checker_reports_invalid_evidence_confidence_score_and_inactive_policy() -> None:
-    inactive_policy = make_policy(active=False)
-    invalid = SafetyFinding.model_construct(
-        policy_id=inactive_policy.id,
-        policy_code=inactive_policy.policy_code,
-        policy_version=inactive_policy.policy_version,
-        violation_category=inactive_policy.category,
-        severity="high",
-        confidence_score=1.5,
-        evidence_text="invented",
-        evidence_start_char=0,
-        evidence_end_char=8,
-        explanation="Unsupported.",
-        detection_source="llm",
-        review_status="confirmed",
-        rule_ids=[],
-    )
-    missing_policy = invalid.model_copy(
-        update={"policy_id": uuid4(), "policy_code": "MISSING", "policy_version": "99"}
-    )
-    report = check_evaluation_invariants(
-        transcript="Only safe content.",
-        all_policies=[inactive_policy],
-        active_policies=[],
-        rule_findings=[],
-        llm_findings=[invalid, missing_policy],
-        findings=[invalid, missing_policy],
-        policy_versions=[],
-        risk_score=Decimal("101"),
+def test_invariant_checker_accepts_a_fully_valid_evaluation() -> None:
+    inputs = _valid_invariant_inputs()
+
+    report = check_evaluation_invariants(**inputs)
+
+    assert report.passed
+    assert len(report.checks) == 8
+    assert all(check.passed for check in report.checks)
+
+
+def test_invariant_checker_accepts_an_absent_risk_score() -> None:
+    inputs = _valid_invariant_inputs()
+    inputs["risk_score"] = None
+
+    report = check_evaluation_invariants(**inputs)
+
+    assert report.passed
+    risk_check = next(check for check in report.checks if check.name == "risk_score_is_bounded")
+    assert risk_check.passed
+    assert risk_check.explanation == (
+        "Risk score is within [0, 100], or was not produced for a failed run."
     )
 
-    failures = {item.name for item in report.checks if not item.passed}
-    assert not report.passed
-    assert "evidence_is_traceable" in failures
-    assert "confidence_is_bounded" in failures
-    assert "new_findings_are_pending_review" in failures
-    assert "risk_score_is_bounded" in failures
-    assert "inactive_policies_are_excluded" in failures
-    assert "policy_exists_and_version_matches" in failures
+
+@pytest.mark.parametrize(
+    ("offset_name", "offset_value"),
+    [
+        pytest.param("evidence_start_char", -1, id="negative-start"),
+        pytest.param("evidence_end_char", 10_000, id="end-past-transcript"),
+    ],
+)
+def test_invariant_checker_rejects_out_of_bounds_evidence_offsets(
+    offset_name: str, offset_value: int
+) -> None:
+    inputs = _valid_invariant_inputs()
+    finding = inputs["findings"][0].model_copy(update={offset_name: offset_value})
+    inputs["findings"] = [finding]
+    inputs["rule_findings"] = [finding]
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, "evidence_is_traceable")
+
+
+def test_invariant_checker_accepts_empty_transcript_without_findings() -> None:
+    inputs = _valid_invariant_inputs()
+    inputs["transcript"] = ""
+    inputs["rule_findings"] = []
+    inputs["llm_findings"] = []
+    inputs["findings"] = []
+    inputs["risk_score"] = None
+
+    report = check_evaluation_invariants(**inputs)
+
+    assert report.passed
+    assert all(check.passed for check in report.checks)
+
+
+def test_invariant_checker_accepts_empty_findings_and_zero_risk() -> None:
+    inputs = _valid_invariant_inputs()
+    inputs["rule_findings"] = []
+    inputs["llm_findings"] = []
+    inputs["findings"] = []
+    inputs["risk_score"] = Decimal("0")
+
+    report = check_evaluation_invariants(**inputs)
+
+    assert report.passed
+    assert all(check.passed for check in report.checks)
+
+
+def test_invariant_checker_accepts_findings_from_multiple_active_policies() -> None:
+    transcript = "The agent promised guaranteed profit and requested a secret password."
+    policies = [
+        make_policy(code="NO_GUARANTEES", version="1.0", severity="high"),
+        make_policy(code="NO_PASSWORD_REQUESTS", version="2.0", severity="critical"),
+    ]
+    matches = ["guaranteed profit", "secret password"]
+    findings = []
+    for policy, evidence in zip(policies, matches, strict=True):
+        start = transcript.index(evidence)
+        findings.append(
+            SafetyFinding(
+                policy_id=policy.id,
+                policy_code=policy.policy_code,
+                policy_version=policy.policy_version,
+                violation_category=policy.category,
+                severity=policy.severity,  # type: ignore[arg-type]
+                confidence_score=0.9,
+                evidence_text=evidence,
+                evidence_start_char=start,
+                evidence_end_char=start + len(evidence),
+                explanation="Synthetic policy-specific finding.",
+                detection_source="rule_engine",
+                rule_ids=["sample-rule"],
+            )
+        )
+    policy_refs = [
+        PolicyVersionRef(
+            policy_id=policy.id,
+            policy_code=policy.policy_code,
+            policy_version=policy.policy_version,
+        )
+        for policy in policies
+    ]
+
+    report = check_evaluation_invariants(
+        transcript=transcript,
+        all_policies=policies,
+        active_policies=policies,
+        rule_findings=findings,
+        llm_findings=[],
+        findings=findings,
+        policy_versions=policy_refs,
+        risk_score=Decimal("100"),
+    )
+
+    assert report.passed
+    assert {finding.policy_id for finding in findings} == {policy.id for policy in policies}
+    assert all(
+        transcript[finding.evidence_start_char : finding.evidence_end_char]
+        == finding.evidence_text
+        for finding in findings
+    )
+
+
+@pytest.mark.parametrize(
+    ("updates", "expected_name"),
+    [
+        pytest.param({"policy_id": uuid4()}, "policy_exists_and_version_matches", id="unknown-policy"),
+        pytest.param({"policy_code": "OTHER_POLICY"}, "policy_exists_and_version_matches", id="policy-code-mismatch"),
+        pytest.param({"policy_version": "9.9"}, "policy_exists_and_version_matches", id="policy-version-mismatch"),
+        pytest.param({"evidence_text": "invented quote"}, "evidence_is_traceable", id="evidence-text-mismatch"),
+        pytest.param({"evidence_start_char": 0, "evidence_end_char": 8}, "evidence_is_traceable", id="incorrect-evidence-offsets"),
+        pytest.param({"confidence_score": -0.01}, "confidence_is_bounded", id="confidence-below-zero"),
+        pytest.param({"confidence_score": 1.01}, "confidence_is_bounded", id="confidence-above-one"),
+        pytest.param({"review_status": "confirmed"}, "new_findings_are_pending_review", id="review-not-pending"),
+    ],
+)
+def test_invariant_checker_rejects_invalid_finding_fields(
+    updates: dict[str, object], expected_name: str
+) -> None:
+    inputs = _valid_invariant_inputs()
+    finding = inputs["findings"][0].model_copy(update=updates)
+    inputs["findings"] = [finding]
+    inputs["rule_findings"] = [finding]
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, expected_name)
+
+
+@pytest.mark.parametrize("risk_score", [Decimal("-0.01"), Decimal("100.01")])
+def test_invariant_checker_rejects_risk_outside_bounds(risk_score: Decimal) -> None:
+    inputs = _valid_invariant_inputs()
+    inputs["risk_score"] = risk_score
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, "risk_score_is_bounded")
+
+
+def test_invariant_checker_rejects_findings_from_inactive_policy() -> None:
+    inputs = _valid_invariant_inputs()
+    inputs["all_policies"][0].is_active = False
+    inputs["active_policies"] = []
+    inputs["policy_versions"] = []
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, "inactive_policies_are_excluded")
+
+
+@pytest.mark.parametrize("collision", [False, True], ids=["missing-rule", "rule-llm-collision"])
+def test_invariant_checker_rejects_lost_or_colliding_deterministic_finding(
+    collision: bool,
+) -> None:
+    inputs = _valid_invariant_inputs()
+    rule_finding = inputs["rule_findings"][0]
+    if collision:
+        llm_finding = rule_finding.model_copy(update={"detection_source": "llm"})
+        inputs["llm_findings"] = [llm_finding]
+        inputs["findings"] = [rule_finding, llm_finding]
+    else:
+        inputs["findings"] = []
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, "deterministic_findings_are_preserved")
+
+
+@pytest.mark.parametrize("incorrect_snapshot", [False, True], ids=["missing", "wrong-version"])
+def test_invariant_checker_rejects_missing_or_incorrect_policy_snapshot(
+    incorrect_snapshot: bool,
+) -> None:
+    inputs = _valid_invariant_inputs()
+    if incorrect_snapshot:
+        policy = inputs["active_policies"][0]
+        inputs["policy_versions"] = [
+            PolicyVersionRef(
+                policy_id=policy.id,
+                policy_code=policy.policy_code,
+                policy_version="9.9",
+            )
+        ]
+    else:
+        inputs["policy_versions"] = []
+
+    report = check_evaluation_invariants(**inputs)
+
+    _assert_named_invariant_failed(report, "policy_versions_are_snapshotted")
 
 
 def test_unconfigured_llm_is_skipped_without_a_request() -> None:
@@ -482,6 +726,8 @@ def test_orchestrator_persists_deterministic_results_when_llm_is_skipped(
     result = orchestrator.evaluate_call(db_session, call.id)
 
     assert result.status == "completed"
+    assert result.invariants.passed
+    assert all(check.passed for check in result.invariants.checks)
     assert result.llm_evaluation_status == "skipped"
     assert result.evaluation_id is not None
     assert result.risk is not None and result.risk.score == Decimal("57.00")
@@ -497,6 +743,56 @@ def test_orchestrator_persists_deterministic_results_when_llm_is_skipped(
     assert call.transcript[violation.evidence_start_char : violation.evidence_end_char] == (
         violation.evidence_text
     )
+
+
+def test_invariant_failure_marks_evaluation_failed_and_persists_no_violations(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = create_agent(db_session, Agent(agent_name="Agent", agent_type="voice"))
+    call = create_call(
+        db_session,
+        Call(
+            external_call_id="synthetic-call-invariant-failure",
+            agent_id=agent.id,
+            transcript="The agent promised guaranteed profit.",
+        ),
+    )
+    policy = make_policy()
+    policy.id = None
+    create_policy_version(db_session, policy)
+    db_session.commit()
+
+    def fail_evidence_invariant(**kwargs: Any) -> InvariantReport:
+        assert kwargs["findings"]
+        return InvariantReport(
+            passed=False,
+            checks=[
+                InvariantCheck(
+                    name="evidence_is_traceable",
+                    passed=False,
+                    explanation="Forced failure for orchestrator safety-gate test.",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "app.ai_engine.evaluation_orchestrator.check_evaluation_invariants",
+        fail_evidence_invariant,
+    )
+    result = EvaluationOrchestrator(
+        llm_evaluator=LLMEvaluator(Settings(_env_file=None))
+    ).evaluate_call(db_session, call.id)
+
+    assert result.status == "failed"
+    assert not result.invariants.passed
+    assert result.evaluation_id is not None
+    evaluation = db_session.get(Evaluation, result.evaluation_id)
+    assert evaluation is not None
+    assert evaluation.evaluation_status == "failed"
+    assert evaluation.risk_score is None
+    assert db_session.scalars(
+        select(Violation).where(Violation.evaluation_id == evaluation.id)
+    ).all() == []
 
 
 def test_orchestrator_persists_supported_llm_finding_as_pending(db_session: Session) -> None:
@@ -615,6 +911,15 @@ def test_llm_duplicate_cannot_overwrite_rule_finding(db_session: Session) -> Non
     assert result.llm_evaluation_status == "completed"
     assert len(result.findings) == 1
     assert result.findings[0].detection_source == "rule_engine"
+    assert result.findings[0].evidence_text == "guarantee profit"
+    assert result.findings[0].rule_ids == ["guarantee"]
+    assert result.invariants.passed
+    stored = db_session.scalars(
+        select(Violation).where(Violation.evaluation_id == result.evaluation_id)
+    ).all()
+    assert len(stored) == 1
+    assert stored[0].detection_source == "rule_engine"
+    assert stored[0].evidence_text == "guarantee profit"
 
 
 def test_failed_rule_evaluation_is_persisted_with_failed_status(db_session: Session) -> None:

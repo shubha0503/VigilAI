@@ -24,7 +24,10 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
     environment: str = Field(default="development", validation_alias="APP_ENV")
     api_prefix: str = "/api/v1"
-    cors_allowed_origins: list[str] = ["http://localhost:5173"]
+    cors_allowed_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
     debug: bool = False
     database_url: SecretStr | None = Field(
         default=None, validation_alias="DATABASE_URL", repr=False
