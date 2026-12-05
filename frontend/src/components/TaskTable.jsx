@@ -15,6 +15,7 @@ export default function TaskTable({ tasks, onRemove, onViewEvaluation, compact =
   return (
     <div className="table-scroll">
       <table className="data-table task-table">
+        <caption className="sr-only">Asynchronous evaluation tasks and processing status</caption>
         <thead><tr><th>Task</th><th>Call ID</th><th>Status</th><th>Progress</th><th>Evaluation</th>{onViewEvaluation && <th>Result</th>}{onRemove && <th><span className="sr-only">Actions</span></th>}</tr></thead>
         <tbody>
           {tasks.map((task) => (

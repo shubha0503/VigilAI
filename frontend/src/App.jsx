@@ -17,10 +17,16 @@ const pageTitles = {
 
 export default function App() {
   const [activePage, setActivePage] = useState('overview');
+  const [selectedResourceId, setSelectedResourceId] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [apiState, setApiState] = useState('checking');
   const [systemInfo, setSystemInfo] = useState(null);
   const { tasks, addTask, removeTask, pollError } = useTaskTracking();
+
+  function navigateTo(page, resourceId = '') {
+    setActivePage(page);
+    setSelectedResourceId(resourceId);
+  }
 
   useEffect(() => {
     let active = true;
@@ -39,19 +45,20 @@ export default function App() {
   function pageContent() {
     switch (activePage) {
       case 'calls': return <CallsPage onTaskSubmitted={addTask} />;
-      case 'evaluations': return <EvaluationsPage tasks={tasks} onTrackTask={addTask} onRemoveTask={removeTask} pollError={pollError} />;
-      case 'violations': return <ViolationsPage />;
+      case 'evaluations': return <EvaluationsPage initialSelection={selectedResourceId} tasks={tasks} onTrackTask={addTask} onRemoveTask={removeTask} pollError={pollError} />;
+      case 'violations': return <ViolationsPage initialSelection={selectedResourceId} />;
       case 'policies': return <PoliciesPage />;
       case 'analytics': return <AnalyticsPage />;
-      default: return <OverviewPage tasks={tasks} onNavigate={setActivePage} systemInfo={systemInfo} />;
+      default: return <OverviewPage tasks={tasks} onNavigate={navigateTo} systemInfo={systemInfo} />;
     }
   }
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <Sidebar
         activePage={activePage}
-        onNavigate={setActivePage}
+        onNavigate={navigateTo}
         mobileOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         apiState={apiState}

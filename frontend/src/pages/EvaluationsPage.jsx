@@ -1,13 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import DataGapNotice from '../components/DataGapNotice.jsx';
 import EmptyState from '../components/EmptyState.jsx';
+import EvidenceContext from '../components/EvidenceContext.jsx';
+import FilterSelect from '../components/FilterSelect.jsx';
 import ErrorState from '../components/ErrorState.jsx';
 import EvaluationTable from '../components/EvaluationTable.jsx';
 import Icon from '../components/Icon.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Pagination from '../components/Pagination.jsx';
+import RiskIndicator from '../components/RiskIndicator.jsx';
+import SeverityBadge from '../components/SeverityBadge.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import TaskTable from '../components/TaskTable.jsx';
 import { useApiQuery } from '../hooks/useApiQuery.js';
@@ -15,21 +18,29 @@ import { useApiQuery } from '../hooks/useApiQuery.js';
 const PAGE_SIZE = 20;
 
 function EvaluationDetailPanel({ evaluation, onClose }) {
+  const findingCount = evaluation.violations.length;
+  const loadCall = useCallback(
+    () => findingCount ? api.getCall(evaluation.call_id) : Promise.resolve(null),
+    [evaluation.call_id, findingCount],
+  );
+  const { data: sourceCall, loading: transcriptLoading } = useApiQuery(loadCall, evaluation.call_id);
   return <section className="panel eval-detail-panel">
     <div className="panel-heading panel-heading--row"><div><p className="eyebrow">EVALUATION DETAIL</p><h2>{evaluation.external_call_id}</h2></div><button className="icon-button" aria-label="Close evaluation details" onClick={onClose}><span aria-hidden="true">×</span></button></div>
     <div className="eval-detail-metrics">
       <div><small>Status</small><StatusBadge state={evaluation.evaluation_status} /></div>
-      <div><small>Risk score</small><strong className={`risk-value risk-value--${evaluation.risk_level || 'none'}`}>{evaluation.risk_score ?? '—'} <span>{evaluation.risk_level || 'Unscored'}</span></strong></div>
+      <div><small>Risk score</small><RiskIndicator score={evaluation.risk_score} level={evaluation.risk_level} /></div>
       <div><small>Rule engine</small><StatusBadge state={evaluation.rule_engine_status} /></div>
       <div><small>LLM evaluation</small><StatusBadge state={evaluation.llm_evaluation_status} /></div>
       <div><small>Started</small><strong>{new Date(evaluation.started_at).toLocaleString()}</strong></div>
       <div><small>Completed</small><strong>{evaluation.completed_at ? new Date(evaluation.completed_at).toLocaleString() : '—'}</strong></div>
     </div>
+    <div className="risk-explanation"><strong>Why this score?</strong><p>The backend calculates the score from the persisted findings below. Review each finding’s severity, confidence, policy version, and transcript evidence.</p></div>
     <div className="detail-section"><h3>Policy versions used</h3>{evaluation.policy_snapshot.length ? <div className="policy-chip-list">{evaluation.policy_snapshot.map((policy) => <span className="policy-chip" key={policy.policy_id}>{policy.policy_code} <small>v{policy.policy_version}</small></span>)}</div> : <p className="table-empty-copy">No policy versions recorded.</p>}</div>
     <div className="detail-section"><h3>Evidence-backed violations <span>{evaluation.violations.length}</span></h3>
       {evaluation.violations.length ? <div className="finding-list">{evaluation.violations.map((finding) => <article className="finding-card" key={finding.id}>
-        <div className="finding-card-heading"><div><strong>{finding.policy_name}</strong><small>{finding.policy_code} · v{finding.policy_version}</small></div><span className={`severity-label severity-label--${finding.severity}`}>{finding.severity}</span></div>
-        <blockquote>{finding.evidence_text}</blockquote>
+        <div className="finding-card-heading"><div><strong>{finding.policy_name}</strong><small>{finding.policy_code} · v{finding.policy_version}</small></div><SeverityBadge severity={finding.severity} /></div>
+        <blockquote><mark>{finding.evidence_text}</mark></blockquote>
+        {transcriptLoading ? <p className="muted">Loading transcript context…</p> : sourceCall?.transcript ? <EvidenceContext transcript={sourceCall.transcript} start={finding.evidence_start_char} end={finding.evidence_end_char} /> : <p className="transcript-context-unavailable">Source transcript context could not be loaded.</p>}
         <p>{finding.explanation}</p>
         <div className="finding-meta"><span>Chars {finding.evidence_start_char}–{finding.evidence_end_char}</span><span>{finding.detection_source}</span><span>{finding.confidence_score == null ? '—' : `${Math.round(finding.confidence_score * 100)}% confidence`}</span><StatusBadge state={finding.review_status} /></div>
       </article>)}</div> : <EmptyState compact title="No violations recorded" description="This persisted evaluation has no findings." />}
@@ -37,14 +48,13 @@ function EvaluationDetailPanel({ evaluation, onClose }) {
   </section>;
 }
 
-export default function EvaluationsPage({ tasks, onTrackTask, onRemoveTask, pollError }) {
+export default function EvaluationsPage({ tasks, onTrackTask, onRemoveTask, pollError, initialSelection = '' }) {
   const [page, setPage] = useState(1);
   const [evaluationStatus, setEvaluationStatus] = useState('');
   const [riskLevel, setRiskLevel] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [manualTaskId, setManualTaskId] = useState('');
   const [trackError, setTrackError] = useState('');
-  const [trackRequest, setTrackRequest] = useState(null);
 
   const loadEvaluations = useCallback(() => api.getEvaluations({
     page, page_size: PAGE_SIZE, evaluation_status: evaluationStatus, risk_level: riskLevel,
@@ -52,6 +62,8 @@ export default function EvaluationsPage({ tasks, onTrackTask, onRemoveTask, poll
   const { data, loading, error, retry } = useApiQuery(loadEvaluations, 'evaluations');
   const loadDetail = useCallback(() => selectedId ? api.getEvaluation(selectedId) : Promise.resolve(null), [selectedId]);
   const { data: selectedEvaluation, loading: detailLoading, error: detailError, retry: retryDetail } = useApiQuery(loadDetail, selectedId);
+
+  useEffect(() => { setSelectedId(initialSelection); }, [initialSelection]);
 
   function trackTask(event) {
     event.preventDefault();
@@ -71,8 +83,16 @@ export default function EvaluationsPage({ tasks, onTrackTask, onRemoveTask, poll
       <section className="panel table-panel evaluation-list">
         <div className="panel-heading panel-heading--row"><div><h2>Evaluation history</h2><p>Persisted attempts with status, risk, and violation counts</p></div></div>
         <div className="filter-toolbar">
-          <label className="filter-select"><span>Status</span><select value={evaluationStatus} onChange={(event) => { setEvaluationStatus(event.target.value); setPage(1); }}><option value="">All statuses</option><option value="pending">Pending</option><option value="running">Running</option><option value="completed">Completed</option><option value="failed">Failed</option></select></label>
-          <label className="filter-select"><span>Risk level</span><select value={riskLevel} onChange={(event) => { setRiskLevel(event.target.value); setPage(1); }}><option value="">All risk levels</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="none">None</option></select></label>
+          <FilterSelect label="Status" value={evaluationStatus} onChange={(value) => { setEvaluationStatus(value); setPage(1); }} options={[
+            { value: '', label: 'All statuses' }, { value: 'pending', label: 'Pending' },
+            { value: 'running', label: 'Running' }, { value: 'completed', label: 'Completed' },
+            { value: 'failed', label: 'Failed' },
+          ]} />
+          <FilterSelect label="Risk level" value={riskLevel} onChange={(value) => { setRiskLevel(value); setPage(1); }} options={[
+            { value: '', label: 'All risk levels' }, { value: 'critical', label: 'Critical' },
+            { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' },
+            { value: 'low', label: 'Low' }, { value: 'none', label: 'None' },
+          ]} />
         </div>
         {loading && <LoadingState label="Loading evaluations…" />}
         {error && <ErrorState message={error} onRetry={retry} />}

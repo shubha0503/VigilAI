@@ -1,8 +1,8 @@
 # VigilAI
 
-VigilAI is a safety and invariant verification platform for autonomous voice-agent conversations. It combines deterministic policy checks and contextual AI evaluation, produces traceable risk decisions, and provides compliance monitoring.
+VigilAI is my entry for Problem 4 of the Yubi Engineering Campus Challenge. It helps review voice-agent transcripts for policy and safety issues. Deterministic rules identify configured phrases; an optional LLM can add a contextual check. Findings retain transcript evidence so a reviewer can see what triggered them.
 
-The current implementation includes a FastAPI backend, PostgreSQL persistence, an AI safety evaluation engine, asynchronous Celery processing, and a React/Vite compliance dashboard integrated through versioned APIs.
+The project includes a FastAPI API, PostgreSQL storage, a React/Vite dashboard, and a Celery worker for evaluations. The standalone demo below exercises the local rule engine only. It does not start or populate the full application.
 
 ## Run the standalone safety demo
 
@@ -12,9 +12,9 @@ From the repository root, run this one command in PowerShell:
 powershell -ExecutionPolicy Bypass -File .\run-demo.ps1
 ```
 
-The launcher checks for Python 3.12, creates `.venv` if needed, installs the exact pinned dependency set from `backend/requirements-lock.txt` only when it is missing or inconsistent, and runs the deterministic safety-engine demonstration. It evaluates a violating and a benign transcript, then changes a policy definition and shows how that changes matching. For each case it validates evidence and policy references, calculates risk, and prints all eight invariant checks. A successful run ends with `Overall result: PASS`; any failed invariant or expected behavior returns a non-zero exit code.
+The launcher uses Python 3.12 and the pinned dependencies in `backend/requirements-lock.txt`. It creates `.venv` if needed, then runs four small examples: a violation, a benign transcript, and two cases showing how a changed policy changes the match. Each case prints its evidence, risk score, and invariant results. The command exits with a non-zero status if a check fails.
 
-This standalone demonstration runs the existing `RuleEngine`, evidence traceability check, `score_findings`, and `check_evaluation_invariants` against in-memory sample policies and transcripts. It does not start the full application or dashboard and does not require PostgreSQL, Redis, Celery, Docker, `.env` configuration, or an LLM API. The full FastAPI/PostgreSQL/Redis-backed setup is documented separately below.
+The demo calls the project's existing `RuleEngine`, scorer, and invariant checker with in-memory policies and transcripts. It needs no database, Redis, Celery, Docker, `.env` file, or LLM API. The API and worker setup is described below.
 
 ## Project structure
 
@@ -29,9 +29,9 @@ This standalone demonstration runs the existing `RuleEngine`, evidence traceabil
 - `backend/app/workers/` — asynchronous background task definitions.
 - `backend/tests/` — backend unit and integration tests.
 - `database/migrations/` — schema migration files.
-- `database/seed_data/` — safe local development seed data.
+- `database/seed_data/` — reserved for seed data; no call seed script is currently provided.
 - `data/` — project datasets and synthetic transcripts.
-- `benchmarks/` — Locust scenarios and measured performance results.
+- `benchmarks/` — deterministic engine benchmark and its recorded results.
 - `docs/` — architecture, decisions, and development notes.
 
 ## Run the backend locally (Windows PowerShell)
@@ -47,11 +47,11 @@ Set-Location backend
 python -m uvicorn app.main:app --reload
 ```
 
-The API runs at `http://127.0.0.1:8000`. Swagger UI is at `/docs`; ReDoc is at `/redoc`.
+The API is available at `http://127.0.0.1:8000`. Its interactive docs are at `/docs` and `/redoc`.
 
 `DEBUG=true` enables debug-level application logging. Unexpected error responses remain sanitized and do not include tracebacks.
 
-Available endpoints:
+The API currently supports these main routes:
 
 - `GET /` — welcome message.
 - `GET /health` — service health and version.
@@ -66,11 +66,11 @@ Available endpoints:
 - `GET /api/v1/policies`, `GET /api/v1/policies/{policy_id}`, and `GET /api/v1/policies/{policy_code}/versions` — policy versions and history.
 - `GET /api/v1/analytics/summary` — database-backed summary statistics.
 
-See [`docs/frontend-integration.md`](docs/frontend-integration.md) for query parameters and response schemas. The API currently has no authentication or authorization, so keep transcript and policy routes behind a trusted development boundary.
+The API does not currently have authentication or authorization. Keep it on a trusted development network; its call and policy routes can return sensitive transcript and policy information.
 
 ## Background evaluation processing
 
-The API sends only a call UUID to Celery. The worker loads the transcript and active policy versions from PostgreSQL, invokes the existing evaluation orchestrator, and writes the evaluation, violations, and task completion audit marker within one database transaction. Redis is used as the Celery broker, result backend, and a short-lived duplicate submission lock. JSON is the only accepted task/result serializer. When Redis is not configured, the API starts normally and returns `503` for evaluation submissions.
+When an evaluation is submitted, the API sends a call UUID to Celery. The worker loads the transcript and active policy versions from PostgreSQL, calls the existing orchestrator, and saves the result and audit event in a database transaction. Redis carries the task and result data and helps suppress duplicate submissions. Task messages use JSON. If Redis is not configured, the API can still start, but evaluation submissions return `503`.
 
 ### Start Redis and the worker (Windows development)
 
@@ -96,7 +96,7 @@ Set-Location backend
 
 ### Submit and inspect an evaluation
 
-The call must already exist in the database. From PowerShell, submit its UUID:
+The call must already be stored in PostgreSQL. There is no call-ingestion API or seed command in this project yet, so the dashboard and submission endpoint will remain empty until calls are added through a supported ingestion process. The standalone demo does not write to the database. Once a call exists, submit its UUID from PowerShell:
 
 ```powershell
 $body = @{ call_id = "00000000-0000-0000-0000-000000000000" } | ConvertTo-Json
@@ -114,7 +114,7 @@ The status endpoint returns state, progress when available, and a safe evaluatio
 
 ## Frontend dashboard (Windows PowerShell)
 
-The React/Vite dashboard integrates with calls, evaluations, violations, policies, analytics, health, system metadata, and task status endpoints. Copy `frontend/.env.example` to `frontend/.env` if you need to change the API URL. `VITE_API_BASE_URL` is the API origin (`http://127.0.0.1:8000`); the client appends the backend's `/api/v1` prefix.
+The dashboard reads calls, evaluations, violations, policies, analytics, health, system information, and task status from the API. To use a different API origin, copy `frontend/.env.example` to `frontend/.env` and set `VITE_API_BASE_URL`; the client adds `/api/v1` to that origin.
 
 ```powershell
 Set-Location frontend
@@ -122,17 +122,17 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. For an optimized production bundle, run `npm run build`. Run FastAPI and Redis/Celery as described above for evaluation submission and monitoring. The calls, evaluation, violation, policy, and analytics pages use real database-backed APIs. See [`docs/frontend-integration.md`](docs/frontend-integration.md) for endpoint contracts. Transcript access is exposed only through call detail/transcript routes; add authentication and authorization before exposing the API beyond a trusted development environment.
+Open `http://localhost:5173`. Run `npm run build` to create the production bundle. Evaluation submission and task monitoring also need the API, PostgreSQL, Redis, and a Celery worker. All dashboard counts come from the API; no demo metrics are inserted in the browser. Transcript text is available through call-detail routes, so add authentication before exposing the service outside a trusted development environment.
 
 ## Database design
 
-The persistence layer has six tables: `agents`, `calls`, `policies`, `evaluations`, `violations`, and `audit_logs`. UUID keys and explicit constraints protect relationships and idempotency. A unique `external_call_id` constraint prevents duplicate call rows; retries return the existing call. Policy versions use a unique `(policy_code, policy_version)` pair and are inserted as immutable rows. Evaluation snapshots retain the exact policy UUID/version used, and violations store character offsets whose evidence is checked against the original transcript before insert. JSON columns compile to PostgreSQL JSONB.
+PostgreSQL stores agents, calls, policies, evaluations, violations, and audit logs. UUID keys and database constraints protect relationships and duplicate-call handling. Policy versions are immutable and unique by policy code and version. Each evaluation records the policy versions it used. A violation keeps character offsets, and the repository checks that its evidence matches the saved transcript before writing it. JSON fields use PostgreSQL JSONB.
 
-Repositories flush changes inside the caller's transaction. Callers own commit/rollback boundaries, so multiple related inserts can be handled atomically. Alembic owns schema changes; production startup does not call `metadata.create_all()`.
+Repositories flush changes inside a caller-owned transaction. That lets related records commit or roll back together. Alembic manages schema changes; the API does not create tables at startup.
 
 ## Configure PostgreSQL (Windows PowerShell)
 
-Install PostgreSQL locally and ensure its service is running. This project creates a new database named `vigilai_db`; it does not drop, reset, or reuse another database. First check whether that exact database already exists:
+Install PostgreSQL and make sure its service is running. The commands below create a database named `vigilai_db`; they do not delete or reset an existing one. Check whether that name is already in use first:
 
 ```powershell
 psql -U postgres -h localhost -l
@@ -164,7 +164,7 @@ Alembic downgrades intentionally remove schema objects. Only use a downgrade aga
 
 ## AI and safety engine
 
-The evaluation flow loads policy rows and filters to active versions, runs deterministic rules, optionally requests structured LLM findings, validates every quote against the original transcript, checks invariants, calculates a score, then persists an evaluation and pending-review violations inside a savepoint. The caller owns the outer transaction. LLM failures are visible in `llm_evaluation_status` and do not discard deterministic findings. Unsupported LLM evidence rejects that LLM batch; it never becomes a violation. LLM findings cannot replace a deterministic finding with the same policy and evidence span.
+For a stored call, the evaluator loads active policy versions and runs the deterministic rules. If configured, it also asks the LLM for structured findings. Evidence is checked against the saved transcript before the invariant checks and risk score are accepted. The evaluation and pending-review violations are then persisted transactionally. An LLM error does not remove rule-engine findings, and unsupported LLM evidence cannot become a violation.
 
 ### Policy definition format
 
@@ -199,7 +199,7 @@ Leave `LLM_PROVIDER` and `LLM_API_KEY` empty for deterministic-only operation. T
 
 ## Run the full backend test suite
 
-Tests use synthetic transcripts and a fresh temporary SQLite database per database test; they never read `DATABASE_URL`. No existing or production database is touched. LLM transport tests use local HTTPX mocks. From the repository root:
+The tests use synthetic transcripts and create a temporary SQLite database when a test needs persistence. They do not use the configured `DATABASE_URL` or contact an LLM provider. From the repository root:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
@@ -214,9 +214,9 @@ Run the reproducible local rule-engine benchmark from the repository root:
 .\.venv\Scripts\python.exe benchmarks\benchmark_engine.py --calls 1000 5000 10000 --seed 1729
 ```
 
-The script validates expected findings, evidence offsets, policy references, and risk-score bounds, then writes actual measurements to `benchmarks/results.json`. See [`benchmarks/README.md`](benchmarks/README.md) for the latest recorded results and their limits. These measurements cover in-process deterministic rules and scoring only; they do not establish end-to-end capacity for PostgreSQL, Redis, Celery, an LLM provider, or concurrent production workers.
+The script checks findings, evidence offsets, policy references, and risk-score limits. It writes the measured results to `benchmarks/results.json`. See [`benchmarks/README.md`](benchmarks/README.md) for the run details. These numbers cover only the in-process rule engine and scorer; they do not measure API, database, queue, LLM, or concurrent worker performance.
 
 ## Configuration and secrets
 
-`.env.example` contains configuration names and non-secret placeholders. Copy it to `.env` and adjust local values as needed. `.env` is ignored by Git and must not be committed. The system information endpoint exposes only the application name, version, and environment; the database URL is held as a secret setting and is never included in API responses or logs.
+`.env.example` lists the settings the application can read and uses placeholders, not credentials. Copy it to `.env` for local work; Git ignores `.env`, so do not add it to a commit. The public system-info route returns the app name, version, and environment, not the database URL.
 

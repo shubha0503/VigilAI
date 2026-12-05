@@ -27,7 +27,7 @@ export default function Sidebar({ activePage, onNavigate, mobileOpen, onClose, a
         </div>
 
         <p className="nav-label">MONITORING</p>
-        <nav className="side-nav">
+        <nav className="side-nav" aria-label="Monitoring pages">
           {items.map((item) => (
             <button
               className={`nav-item ${activePage === item.id ? 'nav-item--active' : ''}`}

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
 import EmptyState from '../components/EmptyState.jsx';
 import ErrorState from '../components/ErrorState.jsx';
+import FilterSelect from '../components/FilterSelect.jsx';
 import Icon from '../components/Icon.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import Pagination from '../components/Pagination.jsx';
+import SearchField from '../components/SearchField.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import Toast from '../components/Toast.jsx';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 
 const PAGE_SIZE = 20;
@@ -70,17 +73,22 @@ export default function CallsPage({ onTaskSubmitted }) {
   return (
     <>
       <PageHeader eyebrow="CALLS" title="Call monitoring" description="Find stored conversations, inspect transcripts, and submit safety evaluations." />
+      <Toast message={message} onDismiss={() => setMessage(null)} />
       <section className="panel table-panel calls-inventory">
         <div className="panel-heading panel-heading--row"><div><h2>Call inventory</h2><p>Search is matched against provider call ID and agent name.</p></div></div>
         <div className="filter-toolbar">
-          <label className="search-field"><Icon name="search" size={17} /><span className="sr-only">Search calls</span><input value={searchInput} onChange={(event) => updateSearch(event.target.value)} placeholder="Search calls or agents…" /></label>
-          <label className="filter-select"><span>Status</span><select value={callStatus} onChange={(event) => { setCallStatus(event.target.value); setPage(1); }}><option value="">All statuses</option><option value="received">Received</option><option value="processing">Processing</option><option value="completed">Completed</option><option value="failed">Failed</option></select></label>
+          <SearchField label="Search calls" value={searchInput} onChange={updateSearch} placeholder="Search calls or agents…" />
+          <FilterSelect label="Status" value={callStatus} onChange={(value) => { setCallStatus(value); setPage(1); }} options={[
+            { value: '', label: 'All statuses' }, { value: 'received', label: 'Received' },
+            { value: 'processing', label: 'Processing' }, { value: 'completed', label: 'Completed' },
+            { value: 'failed', label: 'Failed' },
+          ]} />
         </div>
         {loading && <LoadingState label="Loading calls…" />}
         {error && <ErrorState message={error} onRetry={retry} />}
         {!loading && !error && data?.items.length === 0 && <EmptyState title="No calls found" description="There are no stored calls matching these filters." />}
         {!loading && !error && data?.items.length > 0 && <>
-          <div className="table-scroll"><table className="data-table"><thead><tr><th>Provider call ID</th><th>Agent</th><th>Status</th><th>Started</th><th>Evaluations</th><th /></tr></thead>
+          <div className="table-scroll"><table className="data-table"><caption className="sr-only">Stored calls and evaluation counts</caption><thead><tr><th>Provider call ID</th><th>Agent</th><th>Status</th><th>Started</th><th>Evaluations</th><th /></tr></thead>
             <tbody>{data.items.map((call) => <tr key={call.id} className={selectedId === call.id ? 'selected-row' : ''}>
               <td><code className="id-code">{call.external_call_id}</code></td>
               <td><strong className="table-primary">{call.agent_name}</strong><small className="table-sub">{call.agent_type}</small></td>
@@ -101,7 +109,7 @@ export default function CallsPage({ onTaskSubmitted }) {
         {selectedCall && <>
           <div className="call-meta"><span><small>Agent</small><strong>{selectedCall.agent_name}</strong></span><span><small>Call status</small><strong>{selectedCall.call_status}</strong></span><span><small>Duration</small><strong>{selectedCall.duration_seconds == null ? '—' : `${selectedCall.duration_seconds}s`}</strong></span></div>
           <div className="transcript-box"><div className="transcript-heading"><strong>Transcript</strong><span>Stored conversation</span></div><p>{selectedCall.transcript}</p></div>
-          <div className="detail-actions"><button className="button button--primary" onClick={handleEvaluate} disabled={submitting}><Icon name="evaluations" size={16} />{submitting ? 'Submitting…' : 'Evaluate call'}</button>{message && <p className={`form-message form-message--${message.tone}`} role="status">{message.text}</p>}</div>
+          <div className="detail-actions"><button className="button button--primary" onClick={handleEvaluate} disabled={submitting}><Icon name="evaluations" size={16} />{submitting ? 'Submitting…' : 'Evaluate call'}</button></div>
         </>}
       </section>}
     </>
