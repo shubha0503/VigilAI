@@ -10,7 +10,7 @@
 
 **Repository:** https://github.com/shubha0503/VigilAI
 
-**Target Commit Hash:** Pending final Git freeze
+**Target Commit Hash:** 084ece1201e9d7da80d13a85d191c85f3ddf8094
 
 ## 1. Problem Definition
 
